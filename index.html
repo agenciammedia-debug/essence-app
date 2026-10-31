@@ -647,6 +647,58 @@
       </div>
     </div>
 
+    <div id="modal-editar-gasto" class="modal-overlay" onclick="cerrarModalEditarGasto(event)">
+      <div class="modal-content" onclick="event.stopPropagation()">
+        <div class="modal-header-nav">
+          <button class="modal-btn" onclick="cerrarModalEditarGasto()" style="font-weight: 400; color: #000;">Cancelar</button>
+          <div class="modal-title">Editar Gasto</div>
+          <button class="modal-btn" onclick="guardarEdicionGasto()" style="color: #000;">Guardar</button>
+        </div>
+
+        <div class="form-group"><label class="form-label">Descripción</label><input type="text" id="eg-desc" class="modal-input"></div>
+        <div class="form-group" style="display: flex; gap: 10px;">
+          <div style="flex: 1;"><label class="form-label">Monto (S/.)</label><input type="number" id="eg-monto" class="modal-input" inputmode="decimal"></div>
+          <div style="flex: 1;"><label class="form-label">Fecha</label><input type="date" id="eg-fecha" class="modal-input"></div>
+        </div>
+        <div class="form-group" style="display: flex; gap: 10px;">
+          <div style="flex: 1;">
+            <label class="form-label">Pagado Por</label>
+            <select id="eg-pagador" class="modal-input select-ios">
+              <option value="Carlos">Carlos</option>
+              <option value="Mari">Mari</option>
+              <option value="Caja">Caja del Salón</option>
+            </select>
+          </div>
+          <div style="flex: 1;">
+            <label class="form-label">Método</label>
+            <select id="eg-metodo" class="modal-input select-ios">
+              <option value="PLIN">PLIN</option>
+              <option value="YAPE">YAPE</option>
+              <option value="Visa">Visa/Tarjeta</option>
+              <option value="Efectivo">Efectivo</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group" style="display: flex; gap: 10px;">
+          <div style="flex: 1;">
+            <label class="form-label">Sede</label>
+            <select id="eg-sede" class="modal-input select-ios">
+              <option value="Miraflores">Miraflores</option>
+              <option value="Surco">Surco</option>
+              <option value="General">General</option>
+            </select>
+          </div>
+          <div style="flex: 1;">
+            <label class="form-label">Estado</label>
+            <select id="eg-estado" class="modal-input select-ios">
+              <option value="No">Pendiente</option>
+              <option value="Sí">Pagado</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="tab-bar" id="tab-bar">
       <div class="tab-item active" onclick="cambiarPestana('resumen', 'Resumen', event)">
         <svg viewBox="0 0 24 24"><path d="M3,13H7V21H3V13M17,5H21V21H17V5M10,9H14V21H10V9Z"/></svg>
@@ -2066,7 +2118,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
               : item.pagadoPor;
 
             htmlGastos.push(`
-              <div class="card" style="padding: 16px; margin-bottom: 10px;">
+              <div class="card" style="padding: 16px; margin-bottom: 10px; cursor: pointer;" onclick="abrirModalEditarGasto(${index})">
                 <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
                   <div style="font-weight: 600; font-size: 15px;">${item.descripcion}</div>
                   <div style="font-weight: 700; font-size: 16px;">S/. ${montoLimpio.toFixed(2)}</div>
@@ -2080,8 +2132,8 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
                     <span style="font-size: 10px; font-weight: 700; padding: 4px 8px; border-radius: 6px; margin-left: 4px; background: rgba(175,82,222,0.1); color: var(--sede);">📍 ${sedeGasto}</span>
                   </div>
                   <div style="display: flex; gap: 8px; align-items: center;">
-                    ${!estaDevuelto && item.pagadoPor !== "Caja" ? `<button onclick="marcarDevuelto(${index})" style="background:none; border:1px solid #E5E5EA; padding:4px 12px; border-radius:6px; font-size:11px; font-weight:600; color:#000;">Marcar Pagado</button>` : ''}
-                    <button onclick="confirmarEliminarGasto(${index})" style="background:none; border:none; padding:4px; display:flex; align-items:center; justify-content:center; cursor:pointer;">
+                    ${!estaDevuelto && item.pagadoPor !== "Caja" ? `<button onclick="event.stopPropagation(); marcarDevuelto(${index})" style="background:none; border:1px solid #E5E5EA; padding:4px 12px; border-radius:6px; font-size:11px; font-weight:600; color:#000;">Marcar Pagado</button>` : ''}
+                    <button onclick="event.stopPropagation(); confirmarEliminarGasto(${index})" style="background:none; border:none; padding:4px; display:flex; align-items:center; justify-content:center; cursor:pointer;">
                       <svg viewBox="0 0 24 24" style="width:18px; height:18px; fill:#FF3B30;"><path d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"/></svg>
                     </button>
                   </div>
@@ -2096,6 +2148,95 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         document.getElementById('gasto-total-periodo').innerText = formatearMoneda(totalGastadoPeriodo);
         document.getElementById('deuda-carlos').innerText = formatearMoneda(deudaCarlos);
         document.getElementById('deuda-mari').innerText = formatearMoneda(deudaMari);
+      }
+
+      // ==========================================
+      // EDITAR GASTO
+      // ==========================================
+      let gastoEditandoIndex = null;
+
+      function fechaGastoAISO(f) {
+        const d = String(f || '').split(' ')[0].split('/');
+        if (d.length !== 3) return '';
+        return d[2] + '-' + d[1].padStart(2, '0') + '-' + d[0].padStart(2, '0');
+      }
+
+      function abrirModalEditarGasto(index) {
+        const item = gastosDataGlobal[index];
+        if (!item) return;
+        gastoEditandoIndex = index;
+
+        document.getElementById('eg-desc').value = item.descripcion || '';
+        document.getElementById('eg-monto').value = limpiarMonto(item.monto) || '';
+        document.getElementById('eg-fecha').value = fechaGastoAISO(item.fecha);
+        fijarValorSelect('eg-pagador', item.pagadoPor);
+        fijarValorSelect('eg-metodo', item.metodo);
+        fijarValorSelect('eg-sede', sedeDe(item));
+        const pagado = String(item.devuelto || '').toUpperCase();
+        document.getElementById('eg-estado').value = (pagado === 'SÍ' || pagado === 'SI') ? 'Sí' : 'No';
+
+        const modal = document.getElementById('modal-editar-gasto');
+        modal.style.display = 'flex';
+        setTimeout(() => modal.classList.add('active'), 10);
+      }
+
+      function cerrarModalEditarGasto(e) {
+        if (e && e.target !== document.getElementById('modal-editar-gasto')) return;
+        const modal = document.getElementById('modal-editar-gasto');
+        modal.classList.remove('active');
+        setTimeout(() => modal.style.display = 'none', 300);
+      }
+
+      function guardarEdicionGasto() {
+        const item = gastosDataGlobal[gastoEditandoIndex];
+        if (!item) return;
+
+        const desc = document.getElementById('eg-desc').value.trim();
+        const monto = parseFloat(document.getElementById('eg-monto').value);
+        if (!desc || !isFinite(monto) || monto <= 0) { alert("Completa la descripción y un monto válido."); return; }
+
+        // Fecha: solo se cambia si el usuario la modificó (se conserva la hora original)
+        const isoNuevo = document.getElementById('eg-fecha').value;
+        const cambiarFecha = !!isoNuevo && isoNuevo !== fechaGastoAISO(item.fecha);
+        let fechaNueva = item.fecha;
+        if (cambiarFecha) {
+          const p = isoNuevo.split('-');
+          const hora = String(item.fecha || '').split(' ')[1] || '';
+          fechaNueva = p[2] + '/' + p[1] + '/' + p[0] + (hora ? ' ' + hora : '');
+        }
+
+        const cambios = {
+          fecha: fechaNueva,
+          descripcion: desc,
+          monto: monto.toFixed(2),
+          pagadoPor: document.getElementById('eg-pagador').value,
+          metodo: document.getElementById('eg-metodo').value,
+          devuelto: document.getElementById('eg-estado').value,
+          sede: document.getElementById('eg-sede').value
+        };
+
+        const datos = Object.assign({}, cambios, {
+          fila: item.fila,
+          descripcionOriginal: item.descripcion,
+          monto: monto,
+          cambiarFecha: cambiarFecha
+        });
+
+        // Actualización inmediata en pantalla; si el servidor falla, se revierte
+        const copiaAnterior = Object.assign({}, item);
+        Object.assign(item, cambios);
+        cerrarModalEditarGasto();
+
+        if (sedeActual !== 'todas' && sedeActual !== cambios.sede) cambiarSede(cambios.sede);
+        else mostrarGastos();
+
+        llamarAPI('actualizarGasto', datos).then(function(res) {
+          if (res === null) {
+            Object.assign(item, copiaAnterior);
+            mostrarGastos();
+            alert("No se pudo guardar el cambio. Refresca la app e inténtalo de nuevo.");
+          }
+        });
       }
 
       function marcarDevuelto(index) {
