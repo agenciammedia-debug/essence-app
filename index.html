@@ -765,6 +765,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
       const SEDES = ['Miraflores', 'Surco'];
       const COMISION_UPSELL = 0.10; // 10% del total de cada atención con up selling
       const TOPE_POS = 7900;
+      let posCambios = []; // cambios manuales de POS [{sede, destino, t}]
 
       let sedeActual = 'todas';
       try {
@@ -959,6 +960,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
           try {
             if (!datosCargados) clientasDataGlobal = res.clientasMes || [];
             if (Array.isArray(res.manicuristas) && res.manicuristas.length) manicuristasConfig = normalizarListaManicuristas(res.manicuristas);
+            if (Array.isArray(res.posCambios)) posCambios = res.posCambios;
             actualizarListasEquipo();
             actualizarResumenDesdeInicial(res);
           } catch (err) {
@@ -2331,10 +2333,32 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
             // ==========================================
       // POS: se llena POS 1 hasta el tope; el cobro que no entra pasa al POS 2
       // ==========================================
+            // "dd/MM/yyyy HH:mm:ss" -> número yyyyMMddHHmmss
+      function claveHora(txt) {
+        const partes = String(txt || '').split(' ');
+        const f = (partes[0] || '').split('/');
+        if (f.length !== 3) return 0;
+        const h = (partes[1] || '0:0:0').split(':');
+        const p2 = v => String(v || 0).padStart(2, '0');
+        return Number(f[2] + p2(f[1]) + p2(f[0]) + p2(h[0]) + p2(h[1]) + p2(h[2]));
+      }
+
       function calcularPOS() {
         const hoy = new Date();
         const pos = {};
-        SEDES.forEach(s => pos[s] = { pos1: 0, pos2: 0, cerrado: false });
+        SEDES.forEach(s => pos[s] = { pos1: 0, pos2: 0, cerrado: false, activo: 1 });
+
+        // Cambios manuales: se aplican justo antes del primer cobro posterior a cada uno
+        const eventos = posCambios.map(e => Object.assign({}, e)).sort((a, b) => a.t - b.t);
+        const aplicar = (sede, hasta) => {
+          eventos.forEach(ev => {
+            if (!pos[ev.sede] || ev.sede !== sede || ev.aplicado || ev.t > hasta) return;
+            pos[sede].activo = ev.destino;
+            if (ev.destino === 1) pos[sede].cerrado = false;
+            ev.aplicado = true;
+          });
+        };
+
         clientasDataGlobal
           .filter(item => {
             const f = parseFechaDMY(item.fecha);
@@ -2343,13 +2367,45 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
           })
           .sort((a, b) => a.fila - b.fila)
           .forEach(item => {
-            const p = pos[sedeDe(item)];
+            const sede = sedeDe(item);
+            const p = pos[sede];
             if (!p) return;
+            aplicar(sede, claveHora(item.fecha));
             const monto = limpiarMonto(item.total);
-            if (!p.cerrado && p.pos1 + monto <= TOPE_POS) p.pos1 += monto;
-            else { p.cerrado = true; p.pos2 += monto; }
+            if (p.activo === 1) {
+              if (p.pos1 + monto <= TOPE_POS) p.pos1 += monto;
+              else { p.cerrado = true; p.activo = 2; p.pos2 += monto; } // cambio automático
+            } else {
+              p.pos2 += monto;
+            }
           });
+
+        SEDES.forEach(s => aplicar(s, Infinity));
         return pos;
+      }
+
+      function cambiarPOSManual(sede) {
+        const actual = calcularPOS()[sede];
+        const destino = actual.activo === 1 ? 2 : 1;
+
+        // Cambio inmediato en pantalla; el servidor confirma después
+        const d = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        const t = Number('' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()));
+        const evento = { sede: sede, destino: destino, t: t };
+        posCambios.push(evento);
+        dibujarPOS();
+
+        llamarAPI('cambiarPOS', { sede: sede, destino: destino }).then(function(res) {
+          if (res === null) {
+            posCambios = posCambios.filter(e => e !== evento);
+            dibujarPOS();
+            alert("No se pudo cambiar el POS. Revisa tu conexión e inténtalo de nuevo.");
+            return;
+          }
+          posCambios = res;
+          dibujarPOS();
+        });
       }
 
       function dibujarPOS() {
@@ -2370,11 +2426,15 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
               ${quedan ? `<div style="font-size: 11px; color: var(--text-sec); margin-top: 4px;">${quedan.slice(3)}</div>` : ''}
             </div>`;
         };
-        document.getElementById('lista-pos').innerHTML = sedes.map(s => {
+                document.getElementById('lista-pos').innerHTML = sedes.map(s => {
           const p = pos[s];
-          return `<div style="font-size: 11px; font-weight: 700; color: var(--sede); text-transform: uppercase; margin: 4px 0 8px;">📍 ${s}</div>`
-            + barra('POS 1', p.pos1, p.cerrado, !p.cerrado)
-            + barra('POS 2', p.pos2, p.pos2 >= TOPE_POS, p.cerrado);
+          const otro = p.activo === 1 ? 2 : 1;
+          return `<div style="display: flex; justify-content: space-between; align-items: center; margin: 4px 0 8px;">
+              <div style="font-size: 11px; font-weight: 700; color: var(--sede); text-transform: uppercase;">📍 ${s}</div>
+              <button onclick="cambiarPOSManual('${s}')" style="border: none; background: rgba(0,122,255,0.1); color: var(--accent); font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-family: 'Inter', sans-serif;">⇄ Cambiar a POS ${otro}</button>
+            </div>`
+            + barra('POS 1', p.pos1, p.cerrado, p.activo === 1)
+            + barra('POS 2', p.pos2, p.pos2 >= TOPE_POS, p.activo === 2);
         }).join('');
       }
 
