@@ -1322,6 +1322,12 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         _debounceBuscador = setTimeout(filtrarClientas, 200);
       }
 
+      function claveNombreClienta(n) {
+        return String(n || '').trim().toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/\s+/g, ' ');
+      }
+
       function filtrarClientas() {
         const texto = document.getElementById('buscador').value.toLowerCase();
         const filtroFecha = document.getElementById('filtro-fecha').value;
@@ -1331,6 +1337,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         
         lista.innerHTML = ''; 
         let resultados = 0;
+        const coincidentes = [];
 
         divRango.style.display = (filtroFecha === 'rango') ? 'flex' : 'none';
 
@@ -1402,15 +1409,28 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
             }
           }
 
-          if (coincideTexto && coincideFecha && coincideStaff) {
+          if (coincideTexto && coincideFecha && coincideStaff) coincidentes.push({ item, indexArray });
+        });
+
+        // Cuenta cuántas veces aparece cada nombre entre las clientas visibles
+        const conteoNombres = {};
+        coincidentes.forEach(({ item }) => {
+          const k = claveNombreClienta(item.cliente);
+          if (k) conteoNombres[k] = (conteoNombres[k] || 0) + 1;
+        });
+
+        coincidentes.forEach(({ item, indexArray }) => {
+          {
             resultados++;
+            const k = claveNombreClienta(item.cliente);
+            const repetida = k && conteoNombres[k] > 1;
             const card = document.createElement('div');
             card.className = 'client-card';
             card.style.cursor = 'pointer';
             card.setAttribute('onclick', `abrirModalEdicion(${indexArray})`);
             card.innerHTML = `
   <div class="client-header">
-    <h3 class="client-name">${item.cliente || 'Sin Nombre'}</h3>
+    <h3 class="client-name" style="color: ${repetida ? '#FF3B30' : '#000000'};">${item.cliente || 'Sin Nombre'}</h3>
     <div style="display:flex; align-items:center; gap:10px;">
       <span class="client-total">${item.total}</span>
       <button onclick="event.stopPropagation(); confirmarEliminarClienta(${indexArray})" style="background:none; border:none; padding:8px; margin:-8px; display:flex; align-items:center; justify-content:center; cursor:pointer;">
@@ -1428,6 +1448,12 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
     ${item.comisionExtra ? `<span class="badge" style="background:#FFE5E5; color:#FF3B30;">Extra: ${item.comisionExtra}</span>` : ''}
   </div>
 `;
+            if (repetida) {
+              const aviso = document.createElement('div');
+              aviso.style.cssText = 'display:flex; justify-content:flex-end; margin-top:8px;';
+              aviso.innerHTML = '<span style="font-size:11px; font-weight:700; color:#FF3B30; background:rgba(255,59,48,0.1); padding:3px 8px; border-radius:6px;">⚠️ Clienta repetida</span>';
+              card.appendChild(aviso);
+            }
             lista.appendChild(card);
           }
         });
