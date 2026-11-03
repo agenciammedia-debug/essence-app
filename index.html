@@ -699,6 +699,19 @@
       </div>
     </div>
 
+    <div id="modal-pagar-gasto" class="modal-overlay" onclick="cerrarModalPagarGasto(event)">
+      <div class="modal-content" onclick="event.stopPropagation()">
+        <div class="modal-header-nav">
+          <button class="modal-btn" onclick="cerrarModalPagarGasto()" style="font-weight: 400; color: #000;">Cancelar</button>
+          <div class="modal-title">Marcar Pagado</div>
+          <div style="width: 60px;"></div>
+        </div>
+        <div id="pagar-gasto-info" style="font-size: 14px; font-weight: 600; text-align: center; margin-bottom: 4px;"></div>
+        <div style="font-size: 13px; color: var(--text-sec); text-align: center; margin-bottom: 14px;">¿Con qué cuenta se pagó?</div>
+        <div id="pagar-gasto-lista" style="background: white; border-radius: 12px; overflow: hidden;"></div>
+      </div>
+    </div>
+
     <div class="tab-bar" id="tab-bar">
       <div class="tab-item active" onclick="cambiarPestana('resumen', 'Resumen', event)">
         <svg viewBox="0 0 24 24"><path d="M3,13H7V21H3V13M17,5H21V21H17V5M10,9H14V21H10V9Z"/></svg>
@@ -2209,7 +2222,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
                     <span style="font-size: 10px; font-weight: 700; padding: 4px 8px; border-radius: 6px; margin-left: 4px; background: rgba(175,82,222,0.1); color: var(--sede);">📍 ${sedeGasto}</span>
                   </div>
                   <div style="display: flex; gap: 8px; align-items: center;">
-                    ${!estaDevuelto && item.pagadoPor !== "Caja" ? `<button onclick="event.stopPropagation(); marcarDevuelto(${index})" style="background:none; border:1px solid #E5E5EA; padding:4px 12px; border-radius:6px; font-size:11px; font-weight:600; color:#000;">Marcar Pagado</button>` : ''}
+                    ${!estaDevuelto && esCtaPersona(item.metodo) ? `<button onclick="event.stopPropagation(); abrirModalPagarGasto(${index})" style="background:none; border:1px solid #E5E5EA; padding:4px 12px; border-radius:6px; font-size:11px; font-weight:600; color:#000;">Marcar Pagado</button>` : ''}
                     <button onclick="event.stopPropagation(); confirmarEliminarGasto(${index})" style="background:none; border:none; padding:4px; display:flex; align-items:center; justify-content:center; cursor:pointer;">
                       <svg viewBox="0 0 24 24" style="width:18px; height:18px; fill:#FF3B30;"><path d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"/></svg>
                     </button>
@@ -2313,6 +2326,79 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
             Object.assign(item, copiaAnterior);
             mostrarGastos();
             alert("No se pudo guardar el cambio. Refresca la app e inténtalo de nuevo.");
+          }
+        });
+      }
+
+      // ==========================================
+      // MARCAR PAGADO CON CUENTA (gastos de Cta. Persona)
+      // ==========================================
+      function esCtaPersona(metodo) {
+        const m = String(metodo || '').toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .replace(/[.\s]+/g, ' ').trim();
+        return m === 'cta persona' || m === 'cuenta personal';
+      }
+
+      let gastoPagandoIndex = null;
+      let cuentasPagoActual = [];
+
+      function abrirModalPagarGasto(index) {
+        const item = gastosDataGlobal[index];
+        if (!item) return;
+        gastoPagandoIndex = index;
+
+        const sede = sedeDe(item);
+        // Las cuentas de la sede, sin "Cta. Persona" (esa es la que se está reponiendo)
+        cuentasPagoActual = (METODOS_GASTO[sede] || METODOS_GASTO['General']).filter(c => !esCtaPersona(c));
+
+        document.getElementById('pagar-gasto-info').innerText =
+          item.descripcion + ' · ' + formatearMoneda(limpiarMonto(item.monto)) + ' · ' + sede;
+        document.getElementById('pagar-gasto-lista').innerHTML = cuentasPagoActual.map((c, i) => `
+          <div onclick="confirmarPagoGasto(${i})" style="padding: 16px; font-size: 16px; font-weight: 600; text-align: center; border-bottom: 0.5px solid #E5E5EA; cursor: pointer; color: var(--accent);">${c}</div>
+        `).join('');
+
+        const modal = document.getElementById('modal-pagar-gasto');
+        modal.style.display = 'flex';
+        setTimeout(() => modal.classList.add('active'), 10);
+      }
+
+      function cerrarModalPagarGasto(e) {
+        if (e && e.target !== document.getElementById('modal-pagar-gasto')) return;
+        const modal = document.getElementById('modal-pagar-gasto');
+        modal.classList.remove('active');
+        setTimeout(() => modal.style.display = 'none', 300);
+      }
+
+      function confirmarPagoGasto(i) {
+        const item = gastosDataGlobal[gastoPagandoIndex];
+        const cuenta = cuentasPagoActual[i];
+        if (!item || !cuenta) return;
+
+        const datos = {
+          fila: item.fila,
+          descripcionOriginal: item.descripcion,
+          descripcion: item.descripcion,
+          monto: limpiarMonto(item.monto),
+          pagadoPor: item.pagadoPor,
+          metodo: cuenta,
+          devuelto: 'Sí',
+          sede: sedeDe(item),
+          cambiarFecha: false
+        };
+
+        // Cambio inmediato en pantalla; si el servidor falla, se revierte
+        const copiaAnterior = Object.assign({}, item);
+        item.metodo = cuenta;
+        item.devuelto = 'Sí';
+        cerrarModalPagarGasto();
+        mostrarGastos();
+
+        llamarAPIGasto('actualizarGasto', datos).then(function(res) {
+          if (res === null) {
+            Object.assign(item, copiaAnterior);
+            mostrarGastos();
+            alert("No se pudo marcar como pagado. Refresca la app e inténtalo de nuevo.");
           }
         });
       }
