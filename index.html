@@ -638,7 +638,7 @@
 
         <div class="form-group">
           <label class="form-label">Sede</label>
-          <select id="gasto-sede" class="modal-input select-ios">
+          <select id="gasto-sede" class="modal-input select-ios" onchange="actualizarMetodosGasto('gasto-sede', 'gasto-metodo')">
             <option value="Miraflores">Miraflores</option>
             <option value="Surco">Surco</option>
             <option value="General">General (ambas sedes)</option>
@@ -682,7 +682,7 @@
         <div class="form-group" style="display: flex; gap: 10px;">
           <div style="flex: 1;">
             <label class="form-label">Sede</label>
-            <select id="eg-sede" class="modal-input select-ios">
+            <select id="eg-sede" class="modal-input select-ios" onchange="actualizarMetodosGasto('eg-sede', 'eg-metodo')">
               <option value="Miraflores">Miraflores</option>
               <option value="Surco">Surco</option>
               <option value="General">General</option>
@@ -817,7 +817,13 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
       function parseFechaDMY(str) {
         if (!str) return null;
         const p = String(str).split(" ")[0].split("/");
-        if (p.length !== 3) return null;
+        if (p.length !== 3) {
+          const iso = String(str).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+          if (!iso) return null;
+          const di = new Date(iso[1], iso[2] - 1, iso[3]);
+          di.setHours(0,0,0,0);
+          return isNaN(di.getTime()) ? null : di;
+        }
         const d = new Date(p[2], p[1] - 1, p[0]);
         d.setHours(0,0,0,0);
         return isNaN(d.getTime()) ? null : d;
@@ -1296,6 +1302,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
 
         const btnCal = document.getElementById('btn-calendario');
         btnCal.style.display = (idVista === 'resumen' || idVista === 'clientas') ? 'flex' : 'none';
+        if (idVista === 'gastos' || idVista === 'resumen') refrescarGastos();
       }
 
       // ==========================================
@@ -2038,6 +2045,74 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         });
       }
 
+      // ==========================================
+      // SINCRONIZACIÓN DE GASTOS (filas agregadas desde el Sheet / n8n)
+      // ==========================================
+      let gastosEscriturasPendientes = 0;
+      let refrescandoGastos = false;
+
+      function firmaGastos(lista) {
+        return (lista || []).map(g => [g.fila, g.fecha, g.descripcion, g.monto, g.pagadoPor, g.metodo, g.devuelto, sedeDe(g)].join('|')).join('~');
+      }
+
+      // Igual que llamarAPI, pero cuenta las escrituras en curso para no refrescar a mitad de un guardado
+      function llamarAPIGasto(action, args) {
+        gastosEscriturasPendientes++;
+        return llamarAPI(action, args).then(function(res) {
+          gastosEscriturasPendientes--;
+          if (gastosEscriturasPendientes === 0) setTimeout(refrescarGastos, 1500); // re-sincroniza números de fila
+          return res;
+        });
+      }
+
+      function refrescarGastos() {
+        if (!gastosCargados || refrescandoGastos || gastosEscriturasPendientes > 0) return;
+        if (document.getElementById('modal-editar-gasto').classList.contains('active')) return;
+        refrescandoGastos = true;
+        llamarAPI('obtenerDatosGastos', { fresco: true }, 15000).then(function(datos) {
+          refrescandoGastos = false;
+          if (!datos || gastosEscriturasPendientes > 0) return;
+          if (document.getElementById('modal-editar-gasto').classList.contains('active')) return;
+          if (firmaGastos(datos) === firmaGastos(gastosDataGlobal)) return; // nada cambió
+          gastosDataGlobal = datos;
+          const v = vistaActivaId();
+          if (v === 'view-gastos') mostrarGastos();
+          else if (v === 'view-resumen' && resumenListo) dibujarEstadoResultados(document.getElementById('resumen-filtro-fecha').value);
+        });
+      }
+
+      setInterval(function() {
+        if (document.visibilityState !== 'visible') return;
+        const v = vistaActivaId();
+        if (v === 'view-gastos' || v === 'view-resumen') refrescarGastos();
+      }, 20000);
+
+      document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState !== 'visible') return;
+        const v = vistaActivaId();
+        if (v === 'view-gastos' || v === 'view-resumen') refrescarGastos();
+      });
+
+      // ==========================================
+      // MÉTODOS DE PAGO DE GASTOS SEGÚN LA SEDE
+      // ==========================================
+      const METODOS_GASTO = {
+        'Miraflores': ['Cta. Persona', 'Interbank', 'BBVA'],
+        'Surco': ['Cta. Persona', 'Scotiabank', 'BanBif', 'BCP'],
+        'General': ['Cta. Persona', 'Interbank', 'BBVA', 'Scotiabank', 'BanBif', 'BCP']
+      };
+
+      // valorForzado: método guardado en un gasto antiguo (se conserva aunque ya no esté en la lista)
+      function actualizarMetodosGasto(idSede, idMetodo, valorForzado) {
+        const sede = document.getElementById(idSede).value;
+        const sel = document.getElementById(idMetodo);
+        const previo = valorForzado !== undefined ? valorForzado : sel.value;
+        const lista = METODOS_GASTO[sede] || METODOS_GASTO['General'];
+        sel.innerHTML = lista.map(m => `<option value="${m}">${m}</option>`).join('');
+        if (previo && lista.indexOf(previo) !== -1) sel.value = previo;
+        else if (valorForzado) fijarValorSelect(idMetodo, valorForzado);
+      }
+
       function cargarGastosBase() {
         const loader = document.getElementById('loading-gastos');
         if (!gastosCargados) {
@@ -2087,7 +2162,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
 
           // 2. Filtros de visualización
           let partes = item.fecha.split(" ")[0].split("/");
-          let fFila = new Date(partes[2], partes[1]-1, partes[0]);
+          let fFila = parseFechaDMY(item.fecha) || new Date(0);
           fFila.setHours(0,0,0,0);
 
           let coincidePersona = (filtroPersona === 'todos' || item.pagadoPor === filtroPersona);
@@ -2174,6 +2249,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         fijarValorSelect('eg-pagador', item.pagadoPor);
         fijarValorSelect('eg-metodo', item.metodo);
         fijarValorSelect('eg-sede', sedeDe(item));
+        actualizarMetodosGasto('eg-sede', 'eg-metodo', item.metodo);
         const pagado = String(item.devuelto || '').toUpperCase();
         document.getElementById('eg-estado').value = (pagado === 'SÍ' || pagado === 'SI') ? 'Sí' : 'No';
 
@@ -2232,7 +2308,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         if (sedeActual !== 'todas' && sedeActual !== cambios.sede) cambiarSede(cambios.sede);
         else mostrarGastos();
 
-        llamarAPI('actualizarGasto', datos).then(function(res) {
+        llamarAPIGasto('actualizarGasto', datos).then(function(res) {
           if (res === null) {
             Object.assign(item, copiaAnterior);
             mostrarGastos();
@@ -2245,7 +2321,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         let item = gastosDataGlobal[index];
         item.devuelto = "Sí";
         mostrarGastos();
-        llamarAPI('marcarGastoDevuelto', {fila: item.fila, estado: "Sí"});
+        llamarAPIGasto('marcarGastoDevuelto', {fila: item.fila, estado: "Sí"});
       }
 
       function confirmarEliminarGasto(index) {
@@ -2266,7 +2342,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
 
         mostrarGastos();
 
-        llamarAPI('eliminarGasto', {fila: filaExcel}).then(function(res) {
+        llamarAPIGasto('eliminarGasto', {fila: filaExcel}).then(function(res) {
           if (res === null) alert("No se pudo eliminar en el servidor. Refresca la app para verificar.");
         });
       }
@@ -2276,6 +2352,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         document.getElementById('gasto-monto').value = "";
         // Por defecto, la sede que estás viendo
         document.getElementById('gasto-sede').value = sedeActual !== 'todas' ? sedeActual : 'Miraflores';
+        actualizarMetodosGasto('gasto-sede', 'gasto-metodo');
         const modal = document.getElementById('modal-gasto');
         modal.style.display = 'flex';
         setTimeout(() => modal.classList.add('active'), 10);
@@ -2324,7 +2401,7 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         }
 
         // 2. Guardar en segundo plano
-        llamarAPI('registrarNuevoGasto', nuevoGasto).then(function(res) {
+        llamarAPIGasto('registrarNuevoGasto', nuevoGasto).then(function(res) {
           if (res && res.fila) gastoOptimista.fila = res.fila;
           else alert("No se pudo guardar el gasto en el servidor. Refresca la app.");
         });
