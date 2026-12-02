@@ -2120,7 +2120,8 @@ function llamarAPI(action, args = null, timeoutMs = 30000) {
         const sede = document.getElementById(idSede).value;
         const sel = document.getElementById(idMetodo);
         const previo = valorForzado !== undefined ? valorForzado : sel.value;
-        const lista = METODOS_GASTO[sede] || METODOS_GASTO['General'];
+        // Al REGISTRAR un gasto siempre se ofrecen todos los métodos, sin importar la sede
+const lista = (idMetodo === 'gasto-metodo') ? METODOS_GASTO['General'] : (METODOS_GASTO[sede] || METODOS_GASTO['General']);
         sel.innerHTML = lista.map(m => `<option value="${m}">${m}</option>`).join('');
         if (previo && lista.indexOf(previo) !== -1) sel.value = previo;
         else if (valorForzado) fijarValorSelect(idMetodo, valorForzado);
