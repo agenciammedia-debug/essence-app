@@ -2223,7 +2223,7 @@ const lista = (idMetodo === 'gasto-metodo') ? METODOS_GASTO['General'] : (METODO
                     <span style="font-size: 10px; font-weight: 700; padding: 4px 8px; border-radius: 6px; margin-left: 4px; background: rgba(175,82,222,0.1); color: var(--sede);">📍 ${sedeGasto}</span>
                   </div>
                   <div style="display: flex; gap: 8px; align-items: center;">
-                    ${!estaDevuelto && esCtaPersona(item.metodo) ? `<button onclick="event.stopPropagation(); abrirModalPagarGasto(${index})" style="background:none; border:1px solid #E5E5EA; padding:4px 12px; border-radius:6px; font-size:11px; font-weight:600; color:#000;">Marcar Pagado</button>` : ''}
+                   ${!estaDevuelto && item.pagadoPor !== "Caja" ? `<button onclick="event.stopPropagation(); pagarGastoBoton(${index})" style="background:none; border:1px solid #E5E5EA; padding:4px 12px; border-radius:6px; font-size:11px; font-weight:600; color:#000;">Marcar Pagado</button>` : ''}
                     <button onclick="event.stopPropagation(); confirmarEliminarGasto(${index})" style="background:none; border:none; padding:4px; display:flex; align-items:center; justify-content:center; cursor:pointer;">
                       <svg viewBox="0 0 24 24" style="width:18px; height:18px; fill:#FF3B30;"><path d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"/></svg>
                     </button>
@@ -2402,6 +2402,14 @@ const lista = (idMetodo === 'gasto-metodo') ? METODOS_GASTO['General'] : (METODO
             alert("No se pudo marcar como pagado. Refresca la app e inténtalo de nuevo.");
           }
         });
+      }
+
+      // Cta. Persona: abre el pop up de cuentas. Cualquier otro método: se marca pagado directo.
+      function pagarGastoBoton(index) {
+        const item = gastosDataGlobal[index];
+        if (!item) return;
+        if (esCtaPersona(item.metodo)) abrirModalPagarGasto(index);
+        else marcarDevuelto(index);
       }
 
       function marcarDevuelto(index) {
